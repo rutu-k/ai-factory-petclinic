@@ -1,0 +1,90 @@
+name: agent-run
+run-name: "${{ github.event.label.name }} · ${{ github.event.pull_request.title }}"
+
+on:
+  pull_request:
+    types: [labeled]
+
+env:
+  MODEL: claude-sonnet-5-5    # single source in this file: used by claude_args AND recorded in artifacts
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+
+concurrency:
+  group: agent-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: >-
+      startsWith(github.event.label.name, 'agent:') &&
+      github.event.pull_request.base.ref == 'feature-bmad' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - name: Derive stage settings from the label
+        id: stage
+        env:
+          LABEL: ${{ github.event.label.name }}
+        run: |
+          set -euo pipefail
+          STAGE="${LABEL#agent:}"
+          BASE="Read,Write,Edit,Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(ls:*),Bash(python3:*),Bash(gh pr comment:*),Bash(gh pr view:*)"
+          case "$STAGE" in
+            stories) TOOLS="$BASE";                      TURNS=15;;
+            spec)    TOOLS="$BASE";                      TURNS=20;;
+            plan)    TOOLS="$BASE";                      TURNS=20;;
+            impl)    TOOLS="$BASE,Bash(./mvnw:*)";       TURNS=60;;   # PETCLINIC; estimate, measure it
+            tests)   TOOLS="$BASE,Bash(./mvnw:*)";       TURNS=80;;   # PETCLINIC; estimate, measure it
+            review)  TOOLS="$BASE";                      TURNS=80;;   # read-heavy: ~1 turn per file
+            docs)    TOOLS="$BASE";                      TURNS=60;;   # estimate
+            *) echo "unknown stage $STAGE"; exit 1;;
+          esac
+          {
+            echo "name=$STAGE"
+            echo "tools=$TOOLS"
+            echo "turns=$TURNS"
+          } >> "$GITHUB_OUTPUT"
+
+      # PETCLINIC: the only tool install the workload needs
+      - uses: actions/setup-java@v4
+        if: steps.stage.outputs.name == 'impl' || steps.stage.outputs.name == 'tests'
+        with: { distribution: temurin, java-version: '17', cache: maven }
+
+      - uses: anthropics/claude-code-action@v1
+        id: claude
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            BRANCH: ${{ github.event.pull_request.head.ref }}
+            STAGE: ${{ steps.stage.outputs.name }}
+            MODEL: ${{ env.MODEL }}
+            RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Read prompts/_protocol.md and prompts/${{ steps.stage.outputs.name }}.md and follow them exactly for this PR.
+            Record MODEL and RUN in the front-matter of every artifact you create, per the protocol's provenance rules.
+            Post PR comments with: gh pr comment ${{ github.event.pull_request.number }} --body "..."
+          claude_args: |
+            --model ${{ env.MODEL }}
+            --max-turns ${{ steps.stage.outputs.turns }}
+            --allowedTools "${{ steps.stage.outputs.tools }}"
+
+      - name: Fail loudly if the agent did not run
+        if: steps.claude.outputs.execution_file == ''
+        run: |
+          echo "::error::The agent did not run. If the log above says 'Workflow validation failed', this PR's merge commit carries a different agent workflow file than the default branch. Update the PR branch and re-label (see section 11)."
+          exit 1

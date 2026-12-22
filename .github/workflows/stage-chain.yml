@@ -1,0 +1,101 @@
+name: stage-chain
+run-name: "chain after ${{ github.event.pull_request.head.ref }} · ${{ github.event.pull_request.title }}"
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+jobs:
+  chain:
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'feature-bmad' &&
+      startsWith(github.event.pull_request.head.ref, 'stage/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature-bmad
+          fetch-depth: 0
+          token: ${{ secrets.FACTORY_TOKEN }}    # seed-commit push below uses the PAT, not GITHUB_TOKEN
+
+      - name: Open the next stage PR
+        env:
+          GH_TOKEN: ${{ secrets.FACTORY_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          BR="${HEAD_BRANCH}"    # env var: branch names can carry shell metacharacters; never interpolate into the script
+          ID=$(echo "$BR" | sed -E 's|^stage/([0-9]{3})-.*|\1|')
+          STAGE=$(echo "$BR" | sed -E 's|^stage/[0-9]{3}-([a-z]+)(-fix[0-9]+)?$|\1|')
+          if [[ "$BR" == *-fix* ]]; then echo "Fix branch merged; not chaining."; exit 0; fi
+          case "$STAGE" in
+            intent)  NEXT=stories;;
+            stories) NEXT=spec;;
+            spec)    NEXT=plan;;
+            plan)    NEXT=impl;;
+            impl)    NEXT=tests;;
+            tests)   NEXT=review;;
+            review)  NEXT=docs;;
+            docs)    NEXT="";;
+            *) echo "Unknown stage: $STAGE"; exit 0;;
+          esac
+
+          # short phrase for titles: `title:` in the intent's front-matter, else its H1 without the "Intent:" prefix
+          INTENT=""
+          for f in intents/"$ID"-*.md; do [ -e "$f" ] && { INTENT="$f"; break; }; done
+          PHRASE=""
+          if [ -n "$INTENT" ]; then
+            PHRASE=$(awk '/^---\r?$/{n++; next} n==1 && /^title:/{sub(/^title:[ ]*/,""); gsub(/\r$/,""); gsub(/^"|"$/,""); print; exit}' "$INTENT")
+            [ -n "$PHRASE" ] || PHRASE=$(sed -nE 's/\r$//; s/^# +([Ii]ntent: *)?//p' "$INTENT" | head -n 1)
+            PHRASE="${PHRASE:0:60}"
+          fi
+          TITLE_SUFFIX="${PHRASE:+ - $PHRASE}"
+
+          if [ -z "$NEXT" ]; then
+            echo "Pipeline complete for $ID; opening feature-bmad -> main PR."
+            if [ -n "$(gh pr list --repo "$REPO" --base main --head feature-bmad --state open)" ]; then
+              echo "feature-bmad -> main PR already open; leaving it alone."
+            else
+              gh pr create --repo "$REPO" --base main --head feature-bmad \
+                --title "AI factory: $ID${TITLE_SUFFIX} complete" \
+                --body "All stages merged via PRs: intent, stories, spec, plan, impl, tests, review, docs. Traceability chain: intents/$ID-* -> stories/$ID-* -> specs/$ID-* -> plans/$ID-* -> impl -> tests -> reviews/$ID-* -> docs/$ID-*."
+            fi
+            exit 0
+          fi
+
+          NEW="stage/$ID-$NEXT"
+          git config user.name "factory-chain"
+          git config user.email "factory-chain@users.noreply.github.com"
+          # reuse the branch if a previous attempt created it, otherwise cut it from feature-bmad
+          if git ls-remote --exit-code --heads origin "$NEW" >/dev/null 2>&1; then
+            git fetch origin "$NEW"
+            git checkout -B "$NEW" "origin/$NEW"
+          else
+            git checkout -b "$NEW"
+          fi
+          # a PR needs at least one commit ahead of its base: seed an empty marker commit if there is none
+          if [ "$(git rev-list --count "origin/feature-bmad..HEAD")" = "0" ]; then
+            git commit --allow-empty -m "chore: open $NEXT stage for $ID"
+            git push -u origin "$NEW"
+          fi
+          if [ -z "$(gh pr list --repo "$REPO" --head "$NEW" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --repo "$REPO" --base feature-bmad --head "$NEW" \
+              --title "$NEXT: $ID${TITLE_SUFFIX}" \
+              --body "Chained automatically after the $STAGE stage merged for chain $ID.
+
+          | Field | Value |
+          |---|---|
+          | Stage | $NEXT |
+          | Chain ID | $ID |
+          | Executor | claude-code-action |
+          | Prompt file | prompts/$NEXT.md |
+          | Upstream | $STAGE (merged for $ID) |
+
+          Fill in the artifact manifest and provenance as the stage runs; the gate checks them mechanically."
+          fi
+          gh pr edit --repo "$REPO" "$NEW" --add-label "agent:$NEXT"

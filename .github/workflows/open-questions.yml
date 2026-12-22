@@ -1,0 +1,19 @@
+name: open-questions
+on:
+  pull_request:
+    branches: [feature-bmad]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  open-questions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail if unresolved questions remain
+        run: |
+          if grep -rEn '^## Open Questions' intents/ stories/ specs/ plans/ impl-records/ reviews/ docs/ 2>/dev/null; then
+            echo "::error::Unresolved '## Open Questions' found. Answer with @claude <text> on the PR."
+            exit 1
+          fi
+          echo "No open questions."

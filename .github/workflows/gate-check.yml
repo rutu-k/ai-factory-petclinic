@@ -1,0 +1,74 @@
+name: gate-check
+on:
+  pull_request:
+    branches: [feature-bmad]
+    types: [opened, synchronize, reopened]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Branch name and folder match
+        run: |
+          set -euo pipefail
+          BR="${GITHUB_HEAD_REF}"
+          [[ "$BR" =~ ^stage/([0-9]{3})-(intent|stories|spec|plan|impl|tests|review|docs)(-fix[0-9]+)?$ ]] || { echo "Bad branch name: $BR"; exit 1; }
+          ID="${BASH_REMATCH[1]}"; STAGE="${BASH_REMATCH[2]}"
+          case "$STAGE" in
+            intent)  DIRS='^intents/';;
+            stories) DIRS='^stories/';;
+            spec)    DIRS='^specs/';;
+            plan)    DIRS='^plans/';;
+            impl)    DIRS='^src/main/|^impl-records/';;   # PETCLINIC
+            tests)   DIRS='^src/test/';;                  # PETCLINIC
+            review)  DIRS='^reviews/';;
+            docs)    DIRS='^docs/';;
+          esac
+          CHANGED=$(git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD")
+          echo "$CHANGED"
+          BAD=$(echo "$CHANGED" | grep -vE "$DIRS" | grep -v '^\.github/' | grep -v '^_bmad-output/' || true)
+          [ -z "$BAD" ] || { echo "Files outside the stage folders:"; echo "$BAD"; exit 1; }
+          up() { git ls-tree -r --name-only "origin/${GITHUB_BASE_REF}" | grep "^$1/$ID-" >/dev/null || { echo "Missing upstream $1/$ID-*"; exit 1; }; }
+          has() { git ls-tree -r --name-only "origin/${GITHUB_BASE_REF}" | grep -E "$1" >/dev/null || { echo "Missing upstream: $2"; exit 1; }; }
+          case "$STAGE" in
+            stories) up intents;;
+            spec)    up stories;;
+            plan)    up specs;;
+            impl)    up plans;;
+            tests)   has "^impl-records/$ID-" "impl-records/$ID-* (merged build record)";;
+            review)  has "^impl-records/$ID-" "impl-records/$ID-* (merged build record)";;
+            docs)    up reviews;;
+          esac
+      - name: Front-matter present and valid on new markdown artifacts
+        run: |
+          fm() { awk -v k="$2" '/^---$/{n++; next} n==1 && $0 ~ "^"k":"{sub("^"k":[ ]*",""); gsub(/^"|"$/,""); print; exit}' "$1"; }
+          for f in $(git diff --name-only --diff-filter=A "origin/${GITHUB_BASE_REF}...HEAD" | grep -E '^(stories|specs|plans|impl-records|reviews|docs)/.*\.md$'); do
+            grep -q '^---$' < <(head -1 "$f") || { echo "$f missing front-matter"; exit 1; }
+            for k in id type status source agent executor model prompt prompt_revision run upstream_revision; do
+              grep -qE "^$k:" "$f" || { echo "$f missing front-matter key: $k (see prompts/_protocol.md)"; exit 1; }
+            done
+            # provenance must be real: both revisions are commit SHAs that exist, and the prompt file existed at that revision
+            for k in prompt_revision upstream_revision; do
+              v=$(fm "$f" "$k")
+              [[ "$v" =~ ^[0-9a-f]{40}$ ]] || { echo "$f: $k must be a 40-character commit SHA, got: $v"; exit 1; }
+              git cat-file -e "$v^{commit}" 2>/dev/null || { echo "$f: $k $v is not a commit in this repository"; exit 1; }
+            done
+            p=$(fm "$f" prompt)
+            git cat-file -e "$(fm "$f" prompt_revision):$p" 2>/dev/null || { echo "$f: prompt file $p did not exist at its prompt_revision"; exit 1; }
+          done
+
+      # --- OPTIONAL LINEAGE GATE (off by default) ---------------------------------------
+      # Fails when an upstream artifact moved after this one was drafted. Uncomment only
+      # after the first happy-path run works end to end.
+      # - name: Upstream revision pinned (lineage)
+      #   run: |
+      #     set -euo pipefail
+      #     for f in $(git diff --name-only --diff-filter=A "origin/${GITHUB_BASE_REF}...HEAD" | grep -E '^(stories|specs|plans|impl-records|reviews|docs)/.*\.md$'); do
+      #       SRC=$(awk '/^---$/{n++; next} n==1 && /^source:/{sub(/^source:[ ]*/,""); gsub(/^"|"$/,""); print; exit}' "$f")
+      #       REV=$(awk '/^---$/{n++; next} n==1 && /^upstream_revision:/{sub(/^upstream_revision:[ ]*/,""); gsub(/^"|"$/,""); print; exit}' "$f")
+      #       [ -n "$SRC" ] && [ -n "$REV" ] || { echo "$f missing source/upstream_revision"; exit 1; }
+      #       NOW=$(git log -1 --format=%H "origin/${GITHUB_BASE_REF}" -- "$SRC")
+      #       [ -n "$NOW" ] || { echo "$f references missing upstream: $SRC"; exit 1; }
+      #       [ "$NOW" = "$REV" ] || { echo "$f stale: upstream $SRC moved ($REV -> $NOW). Re-run this stage after the upstream change."; exit 1; }
+      #     done
