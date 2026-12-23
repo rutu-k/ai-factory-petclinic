@@ -50,6 +50,7 @@ Inputs: specs/001-visit-summary.md (FR-01..FR-09, NFR-01..NFR-05, AC-1..AC-8) an
 - Spec A4 says translations are not required. To keep the existing suite green (NFR-04) the new keys must nevertheless exist in all bundles. Decision: use `#{...}` keys in the template, add the English text to every bundle as a placeholder. This is the minimal change that satisfies both A4 and the existing test; real translations can follow separately.
 - Alternatives rejected: hardcoding text (fails i18n test); editing the i18n test (forbidden by NFR-04).
 - Keys: `visitCount=Visits`, `lastVisitDate=Last Visit`.
+- Note (confirmed by reviewer on PR #7): the English text in the non-default bundles (`_de, _es, _fa, _hi, _ja, _ko, _pt, _ru, _tr`) is a **placeholder pending real translations**. Producing real translations is out of scope for 001. The change to each bundle is limited to the two new keys only; no existing entries are modified.
 
 ### ADR-4: Placeholder `-` is a literal in the template
 - A bare `-` is not flagged by `HTML_TEXT_LITERAL` when emitted via `th:text` (the test only flags literal text between tags without `th:text`). It is rendered as `th:text="${... != null} ? ... : '-'"`. Not localised (A3).
