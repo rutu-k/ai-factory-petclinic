@@ -18,6 +18,7 @@ package org.springframework.samples.petclinic.owner;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.format.annotation.DateTimeFormat;
@@ -76,6 +77,18 @@ public class Pet extends NamedEntity {
 
 	public Collection<Visit> getVisits() {
 		return this.visits;
+	}
+
+	public int getVisitCount() {
+		return this.visits.size();
+	}
+
+	public LocalDate getLastVisitDate() {
+		return this.visits.stream()
+			.map(Visit::getDate)
+			.filter(Objects::nonNull)
+			.max(java.util.Comparator.naturalOrder())
+			.orElse(null);
 	}
 
 	public void addVisit(Visit visit) {
