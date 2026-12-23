@@ -57,7 +57,7 @@ Inputs: specs/001-visit-summary.md (FR-01..FR-09, NFR-01..NFR-05, AC-1..AC-8) an
 ## 4. File layout of the implementation
 - Edit `src/main/java/org/springframework/samples/petclinic/owner/Pet.java` (add two getters, import `Objects`/`Comparator` as needed).
 - Edit `src/main/resources/templates/owners/ownerDetails.html`.
-- Edit `src/main/resources/messages/messages.properties` and the 10 locale files (`_de, _en?, _es, _fa, _hi, _ja, _ko, _pt, _ru, _tr`). `messages_en` is exempt from the sync test; add the keys there only if the file already mirrors keys (impl to check).
+- Edit `src/main/resources/messages/messages.properties` and the 9 locale files (`_de, _es, _fa, _hi, _ja, _ko, _pt, _ru, _tr`). `messages_en.properties` is empty and exempt from the sync test, so it is left untouched.
 - No change to `pom.xml`, `.github/`, schema/SQL, controllers, repositories.
 
 ## 5. Ordered implementation tasks
@@ -72,7 +72,7 @@ Inputs: specs/001-visit-summary.md (FR-01..FR-09, NFR-01..NFR-05, AC-1..AC-8) an
 ## 6. Edge cases
 - Empty collection: pet with no visits shows `0` and `-` (FR-02, FR-06); `getLastVisitDate()` returns null, not an exception.
 - Missing data: null visit dates ignored defensively; null `birthDate`/`type` handling is existing behaviour and untouched.
-- Ordering: pets keep `Owner.getPets()` order (sorted by name by existing code); visits table keeps its order; "last visit" is computed independently of it. Same-date visits are fine (the date is the same).
+- Ordering: pets keep `Owner.getPets()` order (an `ArrayList` in `Owner`; this feature does not change it); visits table keeps its order; "last visit" is computed independently of it. Same-date visits are fine (the date is the same).
 - Future dates: visits default to tomorrow, so the "last" visit may be in the future; no date filtering (A5).
 - Owner with no pets: nothing rendered (FR-09).
 - Escaping: values only through `th:text` (NFR-03).
@@ -96,7 +96,7 @@ To make per-row assertions mechanical, the template should give the summary elem
 PostgresIntegrationTests are not extended (they need Docker and port 5432, NFR-01 is proven by the default H2 profile).
 
 ## 8. Risks
-- RK-1: i18n sync test forces edits in 11 property files (mitigated by ADR-3; the encoding of existing files must be preserved, so append lines only).
+- RK-1: i18n sync test forces edits in 10 property files (mitigated by ADR-3; the encoding of existing files must be preserved, so append lines only).
 - RK-2: Hardcoded-text test could flag the `-` literal or new markup; mitigated by `th:text` and `#{}` keys; check by running that test early (after T3).
 - RK-3: Entity getters might be picked up by JSON/other binding; none present. Spring Data/JPA uses field access (annotations on fields), so no mapping change. Verify the schema is unaffected by running `@DataJpaTest`s.
 - RK-4: Docker-based Postgres tests may fail for environment reasons (spec R4); report and let CI judge.
