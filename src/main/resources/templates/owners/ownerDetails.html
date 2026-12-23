@@ -54,6 +54,10 @@
           <dd th:text="${#temporals.format(pet.birthDate, 'yyyy-MM-dd')}"></dd>
           <dt th:text="#{type}">Type</dt>
           <dd th:text="${pet.type}"></dd>
+          <dt th:text="#{visitCount}">Visits</dt>
+          <dd class="visit-count" th:text="${pet.visitCount}"></dd>
+          <dt th:text="#{lastVisitDate}">Last Visit</dt>
+          <dd class="last-visit-date" th:text="${pet.lastVisitDate != null} ? ${#temporals.format(pet.lastVisitDate, 'yyyy-MM-dd')} : '-'"></dd>
         </dl>
       </td>
       <td valign="top">
